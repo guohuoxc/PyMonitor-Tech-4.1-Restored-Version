@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}登录 · PyMonitor Tech{% endblock %}
+{% block content %}
+<div class="login-wrap"><div class="login-card">
+  <div class="login-logo"><span class="brand-mark">P</span></div>
+  <div class="eyebrow">SECURE ACCESS / 4.1</div><h1>欢迎回来<span class="accent">.</span></h1>
+  <p class="muted">登录 PyMonitor 智能监控控制台</p>
+  <form method="post" class="form-stack">
+    <label>管理员账号</label><input name="username" autocomplete="username" required placeholder="请输入管理员账号">
+    <label>登录密码</label><input name="password" type="password" autocomplete="current-password" required placeholder="请输入密码">
+    <button class="btn primary full">进入监控控制台 <span>→</span></button>
+  </form>
+  <div class="login-foot">SECURED MONITORING ENVIRONMENT</div>
+</div></div>
+{% endblock %}
