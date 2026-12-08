@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}故障事件 · PyMonitor{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">INCIDENT CENTER / 04</div><h1>故障事件<span class="accent">.</span></h1><p class="muted">记录服务异常与恢复情况</p></div></div>
+<div class="table-card"><div class="table-scroll"><table><thead><tr><th>监控项目</th><th>故障原因</th><th>发生时间</th><th>恢复时间</th><th>持续时间</th><th>状态</th></tr></thead><tbody>
+{% for e in incidents %}<tr><td><strong>{{ e.name }}</strong><div class="muted tiny">{{ e.url }}</div></td><td class="message-cell"><span class="reason-label">{{ display_reason(e.reason) }}</span></td><td class="nowrap">{{ format_time(e.started_at,e.timezone) }}</td><td class="nowrap">{{ format_time(e.ended_at,e.timezone) }}</td><td>{% if e.ended_at %}{{ ((e.ended_at-e.started_at)/60)|round(1) }} 分钟{% else %}持续中{% endif %}</td><td><span class="status-pill {{ 'down' if e.status=='open' else 'up' }}">{{ '处理中' if e.status=='open' else '已恢复' }}</span></td></tr>{% else %}<tr><td colspan="6" class="empty-cell">暂无故障事件</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}
