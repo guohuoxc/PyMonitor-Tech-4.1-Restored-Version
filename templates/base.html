@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1422">
+  <title>{% block title %}PyMonitor Tech{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">P</span><span>PyMonitor</span></a>
+    <div class="side-label">MONITORING</div>
+    <nav>
+      <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint=='dashboard' else '' }}">◫ <span>总览仪表盘</span></a>
+      <a href="{{ url_for('dashboard') }}">▤ <span>监控项目</span></a>
+      <a href="{{ url_for('groups_manage') }}" class="{{ 'active' if request.endpoint in ['groups_manage','group_edit','group_delete','group_move'] else '' }}">▦ <span>监控分组</span></a>
+      <a href="{{ url_for('events') }}" class="{{ 'active' if request.endpoint=='events' else '' }}">◷ <span>故障事件</span></a>
+    </nav>
+    <div class="side-bottom">
+      <a href="{{ url_for('settings') }}">⚙ <span>系统设置</span></a>
+      <a href="{{ url_for('public_status') }}" target="_blank" rel="noopener">◎ <span>公开状态页</span></a>
+      <form method="post" action="{{ url_for('logout') }}"><button class="nav-logout">↗ <span>退出登录</span></button></form>
+      <small>PYMONITOR TECH · 4.1</small>
+    </div>
+  </aside>
+  <main class="main-area">
+    <header class="topbar"><div class="mobile-brand"><span class="brand-mark">P</span> PyMonitor</div><div class="topbar-right"><span class="live-dot"></span>监控服务运行中</div></header>
+    <section class="page-content">
+      {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
+      {% block content %}{% endblock %}
+    </section>
+    <footer>PyMonitor Tech 4.1 · Independent Monitoring Platform</footer>
+  </main>
+</div>
+</body></html>
