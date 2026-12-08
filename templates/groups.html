@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}监控分组 · PyMonitor Tech{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">GROUP MANAGEMENT / 06</div><h1>监控分组<span class="accent">.</span></h1><p class="muted">整理监控项目，分组顺序也会同步显示在仪表盘和公开状态页</p></div><a class="btn ghost" href="{{ url_for('dashboard') }}">← 返回总览</a></div>
+<div class="panel group-create-panel"><form method="post" class="group-create-form"><div class="field"><label>新分组名称</label><input name="name" maxlength="40" required placeholder="例如：核心网站 / API 服务 / 服务器"></div><button class="btn primary">＋ 创建分组</button></form></div>
+<div class="group-manage-list">
+{% for g in groups %}
+<div class="panel group-manage-row"><div class="group-manage-main"><strong>{{ g.name }}</strong><span class="muted">{{ g.monitor_count }} 个监控项目</span></div><div class="group-manage-actions"><form method="post" action="{{ url_for('group_move',group_id=g.id,direction='up') }}"><button class="btn mini ghost" aria-label="上移">↑</button></form><form method="post" action="{{ url_for('group_move',group_id=g.id,direction='down') }}"><button class="btn mini ghost" aria-label="下移">↓</button></form><form method="post" action="{{ url_for('group_edit',group_id=g.id) }}" class="inline-edit"><input name="name" value="{{ g.name }}" maxlength="40" required aria-label="分组名称"><button class="btn mini ghost">保存名称</button></form><form method="post" action="{{ url_for('group_delete',group_id=g.id) }}" onsubmit="return confirm('删除此分组？其中的监控项目不会被删除，会转为未分组。')"><button class="btn mini danger">删除</button></form></div></div>
+{% else %}<div class="empty-state"><h3>尚未创建分组</h3><p>创建分组后，可在添加或编辑监控项目时选择所属分组。</p></div>{% endfor %}
+</div>
+<div class="panel group-note"><strong>未分组项目</strong><p class="muted">未分配分组的监控不会被删除，会自动显示在仪表盘的「未分组」区域。删除分组时，所属监控也会自动转为未分组。</p></div>
+{% endblock %}
