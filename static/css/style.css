@@ -10,3 +10,20 @@
 
 /* PyMonitor Tech 4.1 additions */
 .region-card{overflow:hidden}.region-table{min-width:690px}.region-name{white-space:nowrap;font-weight:600}.region-flag{display:inline-block;font-size:16px;line-height:1;margin-right:8px;vertical-align:-1px}.region-latency{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.check-row{margin:4px 0}.check-row label{display:flex;align-items:center;gap:8px}.inline-form{margin-top:12px}.tiny{font-size:12px;line-height:1.6}.settings-panel hr{border:0;border-top:1px solid rgba(148,163,184,.16);margin:20px 0}
+
+
+/* PyMonitor Tech 4.1 - unified SVG logo */
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  display: inline-block;
+  object-fit: contain;
+  flex: 0 0 auto;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.mobile-brand .brand-mark { width: 28px; height: 28px; }
+.login-logo .brand-mark { width: 42px; height: 42px; }
+.public-brand .brand-mark { width: 34px; height: 34px; }
+
