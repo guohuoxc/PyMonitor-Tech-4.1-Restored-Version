@@ -354,7 +354,14 @@ def record_check(monitor, result):
         zone = monitor["timezone"] or DEFAULT_TIMEZONE
         local_time = format_time(ts, zone)
         label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
-        notify_telegram(f"PyMonitor Tech 4.1锝渰label}\n椤圭洰锛歿monitor['name']}\n鍦板潃锛歿monitor['url']}\n鏃堕棿锛歿local_time} ({zone})\n璇︽儏锛歿detail}", "down" if state == "down" else "up")
+        notify_telegram(
+    f"PyMonitor Tech 4.1 {label}\n"
+    f"项目：{monitor['name']}\n"
+    f"地址：{monitor['url']}\n"
+    f"时间：{local_time} ({zone})\n"
+    f"详情：{detail}",
+    "down" if state == "down" else "up"
+)
 
 
 def checker_loop():
