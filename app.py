@@ -23,26 +23,12 @@ from cryptography.fernet import Fernet, InvalidToken
 import base64
 import hashlib as _hashlib
 import ijson
+import mysql_backup
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-DATA_DIR = os.environ.get("DATA_DIR", "/data")
-
-os.makedirs(DATA_DIR, exist_ok=True)
-
-DB_PATH = os.environ.get(
-    "DB_PATH",
-    os.path.join(DATA_DIR, "pymonitor.db")
-)
-
+DATA_DIR = os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "data"))
+DB_PATH = os.environ.get("DB_PATH", os.path.join(DATA_DIR, "pymonitor.db"))
 os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-
-print("[PyMonitor] DATA_DIR:", DATA_DIR, flush=True)
-print("[PyMonitor] DB_PATH:", DB_PATH, flush=True)
-
-print("[PyMonitor] DATA_DIR:", DATA_DIR, flush=True)
-print("[PyMonitor] DB_PATH:", DB_PATH, flush=True)
-
 
 CHECK_INTERVAL = max(30, int(os.environ.get("CHECK_INTERVAL", "60")))
 REQUEST_TIMEOUT = max(3, int(os.environ.get("REQUEST_TIMEOUT", "12")))
@@ -52,7 +38,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "ChangeMe123!")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 REGION_AGENT_TOKEN = os.environ.get("REGION_AGENT_TOKEN", "")
-REGIONS = {"sg": ("🇸🇬", "新加坡"), "jp": ("🇯🇵", "日本"), "us": ("🇺🇸", "美国"), "de": ("🇩🇪", "德国"), "fr": ("🇫🇷", "法国"), "au": ("🇦🇺", "澳大利亚")}
+REGIONS = {"sg": ("馃嚫馃嚞", "鏂板姞鍧�"), "jp": ("馃嚡馃嚨", "鏃ユ湰"), "us": ("馃嚭馃嚫", "缇庡浗"), "de": ("馃嚛馃嚜", "寰峰浗"), "fr": ("馃嚝馃嚪", "娉曞浗"), "au": ("馃嚘馃嚭", "婢冲ぇ鍒╀簹")}
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
@@ -158,33 +144,33 @@ def valid_timezone(name):
 
 def format_time(timestamp, tz_name=DEFAULT_TIMEZONE):
     if not timestamp:
-        return "—"
+        return "鈥�"
     try:
         zone = ZoneInfo(tz_name if valid_timezone(tz_name) else DEFAULT_TIMEZONE)
         return datetime.fromtimestamp(int(timestamp), timezone.utc).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
-        return "—"
+        return "鈥�"
 
 
 def display_reason(reason):
     """Return a short, truthful incident label without exposing long exceptions."""
     value = str(reason or "").strip()
     if not value:
-        return "未知原因"
+        return "鏈煡鍘熷洜"
     match = re.search(r"\bHTTP\s*(\d{3})\b", value, re.IGNORECASE)
     if match:
         return f"HTTP {match.group(1)}"
     low = value.lower()
     labels = (
-        (("timed out", "timeout", "超时"), "TIMEOUT"),
+        (("timed out", "timeout", "瓒呮椂"), "TIMEOUT"),
         (("name or service not known", "temporary failure in name resolution", "getaddrinfo failed", "nodename nor servname", "dns"), "DNS ERROR"),
         (("ssl", "certificate", "tls"), "SSL ERROR"),
         (("connection refused", "actively refused"), "CONNECTION REFUSED"),
         (("connection reset", "remote end closed", "broken pipe"), "CONNECTION RESET"),
         (("network is unreachable", "no route to host"), "NETWORK ERROR"),
-        (("系统未安装 ping",), "PING UNAVAILABLE"),
+        (("绯荤粺鏈畨瑁� ping",), "PING UNAVAILABLE"),
         (("ping failed",), "PING FAILED"),
-        (("tcp 地址格式",), "INVALID TCP ADDRESS"),
+        (("tcp 鍦板潃鏍煎紡",), "INVALID TCP ADDRESS"),
     )
     for needles, label in labels:
         if any(term in low for term in needles):
@@ -196,6 +182,57 @@ def _fernet():
     # Derive a stable encryption key from the deployment SECRET_KEY; no extra key file required.
     raw = _hashlib.pbkdf2_hmac("sha256", SECRET_KEY.encode(), b"PyMonitor-Tech-Telegram-v1", 180000, 32)
     return Fernet(base64.urlsafe_b64encode(raw))
+
+
+def _mysql_backup_fernet():
+    raw = _hashlib.pbkdf2_hmac("sha256", SECRET_KEY.encode(), b"PyMonitor-Tech-MySQL-Backup-v1", 180000, 32)
+    return Fernet(base64.urlsafe_b64encode(raw))
+
+
+def mysql_backup_config():
+    with db() as con:
+        row = con.execute("SELECT value FROM app_settings WHERE key='mysql_backup_config_enc'").fetchone()
+    if not row:
+        return {}
+    try:
+        raw = _mysql_backup_fernet().decrypt(row[0].encode()).decode()
+        value = json.loads(raw)
+        return value if isinstance(value, dict) else {}
+    except (InvalidToken, ValueError, json.JSONDecodeError):
+        log.error("Stored MySQL backup settings cannot be decrypted; check SECRET_KEY")
+        return {}
+
+
+def save_mysql_backup_config(config):
+    encrypted = _mysql_backup_fernet().encrypt(json.dumps(config, ensure_ascii=False).encode()).decode()
+    with db() as con:
+        con.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES('mysql_backup_config_enc',?)", (encrypted,))
+
+
+def _mysql_backup_is_configured(config):
+    return all(str(config.get(k, "")).strip() for k in ("host", "database", "username", "password"))
+
+
+def mysql_backup_scheduler_loop():
+    """Daily best-effort MySQL snapshots; SQLite remains independent."""
+    log.info("MySQL backup scheduler started")
+    while True:
+        try:
+            config = mysql_backup_config()
+            if config.get("auto_enabled") and _mysql_backup_is_configured(config):
+                with db() as con:
+                    row = con.execute("SELECT value FROM app_settings WHERE key='mysql_backup_last_auto' ").fetchone()
+                last = int(row[0]) if row and str(row[0]).isdigit() else 0
+                now = utc_now()
+                if now - last >= 86400:
+                    with db() as con:
+                        result = mysql_backup.create_backup(config, con, config.get("retention", 14))
+                    with db() as con:
+                        con.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES('mysql_backup_last_auto',?)", (str(now),))
+                    log.info("Automatic MySQL backup completed: %s", result["backup_id"])
+        except Exception:
+            log.exception("Automatic MySQL backup failed; SQLite monitoring remains active")
+        time.sleep(60)
 
 
 def telegram_config():
@@ -252,7 +289,7 @@ def check_tcp(target, timeout):
     host = parsed.hostname
     port = parsed.port
     if not host or not port:
-        return "down", None, None, "TCP 地址格式应为 hostname:port"
+        return "down", None, None, "TCP 鍦板潃鏍煎紡搴斾负 hostname:port"
     start = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -265,7 +302,7 @@ def check_tcp(target, timeout):
 def check_ping(target, timeout):
     host = urlparse(target).hostname if "://" in target else target.strip()
     if not host:
-        return "down", None, None, "Ping 地址无效"
+        return "down", None, None, "Ping 鍦板潃鏃犳晥"
     start = time.perf_counter()
     try:
         result = subprocess.run(["ping", "-c", "1", "-W", str(max(1, int(timeout))), host],
@@ -275,7 +312,7 @@ def check_ping(target, timeout):
             return "up", round(elapsed, 2), None, "Ping successful"
         return "down", round(elapsed, 2), None, (result.stderr or result.stdout or "Ping failed")[:500]
     except FileNotFoundError:
-        return "down", None, None, "系统未安装 ping 命令"
+        return "down", None, None, "绯荤粺鏈畨瑁� ping 鍛戒护"
     except Exception as exc:
         return "down", round((time.perf_counter() - start) * 1000, 2), None, str(exc)[:500]
 
@@ -311,13 +348,13 @@ def record_check(monitor, result):
             event_to_send = ("down", now, message)
         elif status == "up" and open_incident:
             con.execute("UPDATE incidents SET ended_at=?, status='resolved' WHERE id=?", (now, open_incident["id"]))
-            event_to_send = ("up", now, "服务已恢复")
+            event_to_send = ("up", now, "鏈嶅姟宸叉仮澶�")
     if event_to_send:
         state, ts, detail = event_to_send
         zone = monitor["timezone"] or DEFAULT_TIMEZONE
         local_time = format_time(ts, zone)
-        label = "故障发生" if state == "down" else "服务恢复"
-        notify_telegram(f"PyMonitor Tech 4.1｜{label}\n项目：{monitor['name']}\n地址：{monitor['url']}\n时间：{local_time} ({zone})\n详情：{detail}", "down" if state == "down" else "up")
+        label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
+        notify_telegram(f"PyMonitor Tech 4.1锝渰label}\n椤圭洰锛歿monitor['name']}\n鍦板潃锛歿monitor['url']}\n鏃堕棿锛歿local_time} ({zone})\n璇︽儏锛歿detail}", "down" if state == "down" else "up")
 
 
 def checker_loop():
@@ -357,6 +394,8 @@ def start_scheduler():
         if not _scheduler_started:
             thread = threading.Thread(target=checker_loop, daemon=True, name="pymonitor-scheduler")
             thread.start()
+            backup_thread = threading.Thread(target=mysql_backup_scheduler_loop, daemon=True, name="pymonitor-mysql-backup")
+            backup_thread.start()
             _scheduler_started = True
 
 
@@ -393,7 +432,7 @@ def login():
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             return redirect(request.args.get("next") or url_for("dashboard"))
-        flash("账号或密码不正确", "error")
+        flash("璐﹀彿鎴栧瘑鐮佷笉姝ｇ‘", "error")
     return render_template("login.html")
 
 
@@ -446,7 +485,7 @@ def dashboard():
             grouped_monitors.append({"id": group["id"], "name": group["name"], "monitors": members})
     ungrouped = [m for m in monitor_cards if not m.get("group_id")]
     if ungrouped or not grouped_monitors:
-        grouped_monitors.append({"id": "ungrouped", "name": "未分组", "monitors": ungrouped})
+        grouped_monitors.append({"id": "ungrouped", "name": "鏈垎缁�", "monitors": ungrouped})
     return render_template("dashboard.html", monitors=monitor_cards, grouped_monitors=grouped_monitors,
                            incidents=incidents, total=total, enabled=enabled, online=online,
                            offline=offline, avg_latency=avg_latency)
@@ -471,13 +510,13 @@ def monitor_form(monitor_id=None):
         raw_group_id = request.form.get("group_id", "").strip()
         group_id = int(raw_group_id) if raw_group_id.isdigit() else None
         if not name or not target:
-            flash("监控名称和地址不能为空", "error")
+            flash("鐩戞帶鍚嶇О鍜屽湴鍧€涓嶈兘涓虹┖", "error")
         elif kind not in ("http", "https", "tcp", "ping"):
-            flash("监控类型无效", "error")
+            flash("鐩戞帶绫诲瀷鏃犳晥", "error")
         elif not valid_timezone(tz):
-            flash("时区无效，请使用 IANA 时区名称，例如 Asia/Shanghai", "error")
+            flash("鏃跺尯鏃犳晥锛岃浣跨敤 IANA 鏃跺尯鍚嶇О锛屼緥濡� Asia/Shanghai", "error")
         elif kind in ("http", "https") and not target.startswith(("http://", "https://")):
-            flash("HTTP/HTTPS 地址必须以 http:// 或 https:// 开头", "error")
+            flash("HTTP/HTTPS 鍦板潃蹇呴』浠� http:// 鎴� https:// 寮€澶�", "error")
         else:
             if kind == "https" and target.startswith("http://"):
                 target = "https://" + target[7:]
@@ -494,7 +533,7 @@ def monitor_form(monitor_id=None):
                     con.execute("""INSERT INTO monitors(name,url,monitor_type,interval_seconds,timeout_seconds,timezone,enabled,created_at,group_id)
                                    VALUES(?,?,?,?,?,?,?,?,?)""",
                                 (name,target,kind,interval,timeout,tz,enabled,utc_now(),group_id))
-            flash("监控项目已保存", "success")
+            flash("鐩戞帶椤圭洰宸蹭繚瀛�", "success")
             return redirect(url_for("dashboard"))
     with db() as con:
         groups = con.execute("SELECT * FROM groups ORDER BY sort_order,id").fetchall()
@@ -523,7 +562,7 @@ def public_status():
             public_groups.append({"name": group["name"], "monitors": members})
     ungrouped = [m for m in cards if not m["group_id"]]
     if ungrouped or not public_groups:
-        public_groups.append({"name": "其他服务", "monitors": ungrouped})
+        public_groups.append({"name": "鍏朵粬鏈嶅姟", "monitors": ungrouped})
     online = sum(1 for m in cards if m["last_status"] == "up")
     offline = sum(1 for m in cards if m["last_status"] == "down")
     pending = len(cards) - online - offline
@@ -537,19 +576,19 @@ def groups_manage():
     if request.method == "POST":
         name = request.form.get("name", "").strip()
         if not name:
-            flash("分组名称不能为空", "error")
+            flash("鍒嗙粍鍚嶇О涓嶈兘涓虹┖", "error")
         elif len(name) > 40:
-            flash("分组名称不能超过 40 个字符", "error")
+            flash("鍒嗙粍鍚嶇О涓嶈兘瓒呰繃 40 涓瓧绗�", "error")
         else:
             try:
                 with db() as con:
                     order = con.execute("SELECT COALESCE(MAX(sort_order),0)+1 FROM groups").fetchone()[0]
                     con.execute("INSERT INTO groups(name,sort_order,created_at) VALUES(?,?,?)",
                                 (name, order, utc_now()))
-                flash("分组已创建", "success")
+                flash("鍒嗙粍宸插垱寤�", "success")
                 return redirect(url_for("groups_manage"))
             except sqlite3.IntegrityError:
-                flash("分组名称已存在", "error")
+                flash("鍒嗙粍鍚嶇О宸插瓨鍦�", "error")
     with db() as con:
         groups = con.execute("""SELECT g.*,COUNT(m.id) AS monitor_count FROM groups g
                                  LEFT JOIN monitors m ON m.group_id=g.id
@@ -562,16 +601,16 @@ def groups_manage():
 def group_edit(group_id):
     name = request.form.get("name", "").strip()
     if not name or len(name) > 40:
-        flash("分组名称必须为 1 至 40 个字符", "error")
+        flash("鍒嗙粍鍚嶇О蹇呴』涓� 1 鑷� 40 涓瓧绗�", "error")
     else:
         try:
             with db() as con:
                 cur = con.execute("UPDATE groups SET name=? WHERE id=?", (name, group_id))
                 if not cur.rowcount:
                     abort(404)
-            flash("分组名称已更新", "success")
+            flash("鍒嗙粍鍚嶇О宸叉洿鏂�", "success")
         except sqlite3.IntegrityError:
-            flash("分组名称已存在", "error")
+            flash("鍒嗙粍鍚嶇О宸插瓨鍦�", "error")
     return redirect(url_for("groups_manage"))
 
 
@@ -582,7 +621,7 @@ def group_delete(group_id):
         cur = con.execute("DELETE FROM groups WHERE id=?", (group_id,))
         if not cur.rowcount:
             abort(404)
-    flash("分组已删除，原监控项目已自动转为未分组", "success")
+    flash("鍒嗙粍宸插垹闄わ紝鍘熺洃鎺ч」鐩凡鑷姩杞负鏈垎缁�", "success")
     return redirect(url_for("groups_manage"))
 
 
@@ -648,7 +687,7 @@ def monitor_detail(monitor_id):
 def monitor_delete(monitor_id):
     with db() as con:
         con.execute("DELETE FROM monitors WHERE id=?", (monitor_id,))
-    flash("监控项目及其关联记录已删除", "success")
+    flash("鐩戞帶椤圭洰鍙婂叾鍏宠仈璁板綍宸插垹闄�", "success")
     return redirect(url_for("dashboard"))
 
 
@@ -683,25 +722,98 @@ def settings():
                     con.execute("DELETE FROM app_settings WHERE key='telegram_chat_id'")
                 for key, value in (("telegram_enabled",enabled),("telegram_down",down),("telegram_recovery",recovery)):
                     con.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)", (key,value))
-            flash("Telegram 面板配置已保存；现有故障/恢复触发逻辑保持不变", "success")
+            flash("Telegram 闈㈡澘閰嶇疆宸蹭繚瀛橈紱鐜版湁鏁呴殰/鎭㈠瑙﹀彂閫昏緫淇濇寔涓嶅彉", "success")
+            return redirect(url_for("settings"))
+        if action == "mysql_save":
+            old = mysql_backup_config()
+            password = request.form.get("mysql_password", "").strip() or old.get("password", "")
+            config = {
+                "host": request.form.get("mysql_host", "").strip(),
+                "port": request.form.get("mysql_port", "3306").strip() or "3306",
+                "database": request.form.get("mysql_database", "").strip(),
+                "username": request.form.get("mysql_username", "").strip(),
+                "password": password,
+                "tls_mode": request.form.get("mysql_tls_mode", "required"),
+                "ca_cert": request.form.get("mysql_ca_cert", "").strip(),
+                "username_suffix": request.form.get("mysql_username_suffix") == "on",
+                "driver": request.form.get("mysql_driver", "auto"),
+                "connect_timeout": request.form.get("mysql_connect_timeout", "10"),
+                "auto_enabled": request.form.get("mysql_auto_enabled") == "on",
+                "retention": request.form.get("mysql_retention", "14"),
+            }
+            try:
+                config["port"] = int(config["port"])
+                config["connect_timeout"] = max(3, min(int(config["connect_timeout"]), 60))
+                config["retention"] = max(1, min(int(config["retention"]), 365))
+                if config["port"] < 1 or config["port"] > 65535:
+                    raise ValueError("MySQL 绔彛蹇呴』鍦� 1-65535 涔嬮棿")
+                save_mysql_backup_config(config)
+                flash("MySQL 澶囦唤閰嶇疆宸插姞瀵嗕繚瀛橈紱SQLite 涓绘暟鎹簱鍙婄洃鎺ф祦绋嬫湭鏀瑰彉銆�", "success")
+            except Exception as exc:
+                flash("閰嶇疆淇濆瓨澶辫触锛�" + str(exc)[:180], "error")
+            return redirect(url_for("settings"))
+        if action == "mysql_test":
+            config = mysql_backup_config()
+            try:
+                result = mysql_backup.test_connection(config)
+                flash("MySQL 杩炴帴鎴愬姛锛�%s锛屾湇鍔″櫒鐗堟湰 %s锛�" % (result["driver"], result["version"]), "success")
+            except Exception as exc:
+                log.warning("MySQL backup connection test failed: %s", exc)
+                flash("MySQL 杩炴帴娴嬭瘯澶辫触锛�" + str(exc)[:220], "error")
+            return redirect(url_for("settings"))
+        if action == "mysql_backup":
+            config = mysql_backup_config()
+            try:
+                with db() as con:
+                    result = mysql_backup.create_backup(config, con, config.get("retention", 14))
+                flash("MySQL 澶囦唤鎴愬姛锛�%s锛涘叡澶囦唤 %s 鏉¤褰曘€�" % (result["backup_id"][:8], sum(result["counts"].values())), "success")
+            except Exception as exc:
+                log.exception("Manual MySQL backup failed")
+                flash("MySQL 澶囦唤澶辫触锛�" + str(exc)[:220], "error")
+            return redirect(url_for("settings"))
+        if action == "mysql_restore":
+            backup_id = request.form.get("backup_id", "").strip()
+            config = mysql_backup_config()
+            try:
+                if not backup_id:
+                    raise ValueError("璇峰厛閫夋嫨澶囦唤璁板綍")
+                safety = DB_PATH + ".mysql-restore-safety"
+                with db() as con:
+                    result = mysql_backup.restore_backup(config, con, backup_id, safety)
+                flash("MySQL 澶囦唤鎭㈠鎴愬姛銆傛仮澶嶅墠 SQLite 瀹夊叏蹇収锛�%s" % os.path.basename(safety), "success")
+            except Exception as exc:
+                log.exception("MySQL backup restore failed")
+                flash("MySQL 鎭㈠澶辫触锛�" + str(exc)[:220], "error")
             return redirect(url_for("settings"))
         if action == "password":
             new_password = request.form.get("new_password", "")
             if new_password:
                 if len(new_password) < 10:
-                    flash("新密码至少需要 10 个字符", "error")
+                    flash("鏂板瘑鐮佽嚦灏戦渶瑕� 10 涓瓧绗�", "error")
                 else:
                     with db() as con:
                         con.execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(new_password), session["user_id"]))
-                    flash("管理员密码已更新", "success")
+                    flash("绠＄悊鍛樺瘑鐮佸凡鏇存柊", "success")
                     return redirect(url_for("settings"))
     token, chat_id, enabled, down, recovery = telegram_config()
     with db() as con:
         configured_token = con.execute("SELECT 1 FROM app_settings WHERE key='telegram_token_enc'").fetchone()
         configured_chat = con.execute("SELECT 1 FROM app_settings WHERE key='telegram_chat_id'").fetchone()
+    mysql_cfg = mysql_backup_config()
+    mysql_backups = []
+    mysql_backup_history_error = ""
+    if _mysql_backup_is_configured(mysql_cfg):
+        try:
+            mysql_backups = mysql_backup.list_backups(mysql_cfg, 20)
+            for backup_item in mysql_backups:
+                backup_item["created_at_text"] = format_time(backup_item["created_at"])
+        except Exception as exc:
+            mysql_backup_history_error = str(exc)[:180]
     return render_template("settings.html", telegram_configured=bool(configured_token or TELEGRAM_BOT_TOKEN),
                            telegram_chat_configured=bool(configured_chat or TELEGRAM_CHAT_ID), telegram_enabled=enabled,
-                           telegram_down=down, telegram_recovery=recovery, region_agent_ready=bool(REGION_AGENT_TOKEN))
+                           telegram_down=down, telegram_recovery=recovery, region_agent_ready=bool(REGION_AGENT_TOKEN),
+                           mysql_cfg=mysql_cfg, mysql_password_configured=bool(mysql_cfg.get("password")),
+                           mysql_backups=mysql_backups, mysql_backup_history_error=mysql_backup_history_error)
 
 
 @app.route("/settings/telegram/test", methods=["POST"])
@@ -709,18 +821,18 @@ def settings():
 def telegram_test():
     token, chat_id, enabled, _, _ = telegram_config()
     if not token or not chat_id:
-        flash("请先填写 Bot Token 和 Chat ID", "error")
+        flash("璇峰厛濉啓 Bot Token 鍜� Chat ID", "error")
     else:
         try:
             response = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id":chat_id,"text":"PyMonitor Tech 4.1：Telegram 测试消息发送成功。","disable_web_page_preview":True}, timeout=10)
+                json={"chat_id":chat_id,"text":"PyMonitor Tech 4.1锛歍elegram 娴嬭瘯娑堟伅鍙戦€佹垚鍔熴€�","disable_web_page_preview":True}, timeout=10)
             response.raise_for_status()
             if not response.json().get("ok"):
-                raise RuntimeError("Telegram API 返回失败")
-            flash("测试消息发送成功", "success")
+                raise RuntimeError("Telegram API 杩斿洖澶辫触")
+            flash("娴嬭瘯娑堟伅鍙戦€佹垚鍔�", "success")
         except Exception as exc:
             log.warning("Telegram test failed: %s", exc)
-            flash("测试发送失败，请检查 Token、Chat ID 和网络连接", "error")
+            flash("娴嬭瘯鍙戦€佸け璐ワ紝璇锋鏌� Token銆丆hat ID 鍜岀綉缁滆繛鎺�", "error")
     return redirect(url_for("settings"))
 
 
@@ -753,7 +865,7 @@ def backup_json():
 def restore_json():
     upload = request.files.get("backup_file")
     if not upload or not upload.filename.lower().endswith(".json"):
-        flash("请选择 JSON 备份文件", "error"); return redirect(url_for("settings"))
+        flash("璇烽€夋嫨 JSON 澶囦唤鏂囦欢", "error"); return redirect(url_for("settings"))
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(prefix="pymonitor-restore-", suffix=".json", delete=False) as tmp:
@@ -763,7 +875,7 @@ def restore_json():
                 chunk = upload.stream.read(65536)
                 if not chunk: break
                 total += len(chunk)
-                if total > 64 * 1024 * 1024: raise ValueError("备份文件超过 64 MB 限制")
+                if total > 64 * 1024 * 1024: raise ValueError("澶囦唤鏂囦欢瓒呰繃 64 MB 闄愬埗")
                 tmp.write(chunk)
         meta = {}
         with open(temp_path, "rb") as f:
@@ -773,7 +885,7 @@ def restore_json():
                 if prefix == "users.item": break
         # Validate the envelope without loading database arrays into memory.
         if meta.get("format") != "pymonitor-json-backup" or int(meta.get("version", 0)) != 1:
-            raise ValueError("备份格式或版本不受支持")
+            raise ValueError("澶囦唤鏍煎紡鎴栫増鏈笉鍙楁敮鎸�")
         required = ("users", "groups", "monitors", "checks", "incidents", "app_settings", "region_checks", "region_agents")
         found_arrays = set()
         with open(temp_path, "rb") as f:
@@ -781,7 +893,7 @@ def restore_json():
                 if event == "start_array" and prefix in required:
                     found_arrays.add(prefix)
         if found_arrays != set(required):
-            raise ValueError("备份文件缺少必要的数据表")
+            raise ValueError("澶囦唤鏂囦欢缂哄皯蹇呰鐨勬暟鎹〃")
         safety = DB_PATH + ".restore-safety"
         with db() as con:
             con.execute("PRAGMA wal_checkpoint(FULL)")
@@ -804,7 +916,7 @@ def restore_json():
                 with open(temp_path, "rb") as f:
                     for item in ijson.items(f, table + ".item"):
                         if not isinstance(item, dict) or not set(item).issubset(allowed[table]):
-                            raise ValueError("备份数据字段异常：" + table)
+                            raise ValueError("澶囦唤鏁版嵁瀛楁寮傚父锛�" + table)
                         cols = list(item.keys())
                         if not cols: continue
                         # ijson returns JSON fractional numbers as Decimal by default;
@@ -821,7 +933,7 @@ def restore_json():
                         con.execute(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})", [sqlite_value(item[k]) for k in cols])
             con.commit()
             con.execute("PRAGMA foreign_keys=ON")
-        flash("数据恢复成功。当前数据库恢复前快照已保存在服务器安全回滚文件中。", "success")
+        flash("鏁版嵁鎭㈠鎴愬姛銆傚綋鍓嶆暟鎹簱鎭㈠鍓嶅揩鐓у凡淇濆瓨鍦ㄦ湇鍔″櫒瀹夊叏鍥炴粴鏂囦欢涓€�", "success")
     except Exception as exc:
         log.exception("JSON restore failed")
         try:
@@ -829,7 +941,7 @@ def restore_json():
                 restore_conn = sqlite3.connect(DB_PATH)
                 source = sqlite3.connect(safety); source.backup(restore_conn); source.close(); restore_conn.close()
         except Exception: log.exception("Restore rollback failed")
-        flash("恢复失败，数据库已尝试回滚：" + str(exc)[:180], "error")
+        flash("鎭㈠澶辫触锛屾暟鎹簱宸插皾璇曞洖婊氾細" + str(exc)[:180], "error")
     finally:
         if temp_path and os.path.exists(temp_path): os.unlink(temp_path)
     return redirect(url_for("settings"))
