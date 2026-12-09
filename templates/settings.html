@@ -1,21 +1,11 @@
-{% extends "base.html" %}{% block title %}系统设置 · PyMonitor{% endblock %}
+{% extends "base.html" %}{% block title %}监控分组 · PyMonitor Tech{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">SYSTEM SETTINGS / 05</div><h1>系统设置<span class="accent">.</span></h1><p class="muted">账户安全、通知配置与数据保护</p></div></div>
-<div class="panel settings-panel"><h2>Telegram 通知设置</h2><p class="muted">面板配置优先于环境变量；留空不会覆盖已经保存的 Token。原有故障与恢复通知触发逻辑保持不变。</p>
-<form method="post" class="form-stack narrow"><input type="hidden" name="action" value="telegram">
-<label>Bot Token</label><input type="password" name="telegram_bot_token" autocomplete="new-password" placeholder="{% if telegram_configured %}已配置（留空保持不变）{% else %}输入 Telegram Bot Token{% endif %}">
-<label>Chat ID</label><input type="text" name="telegram_chat_id" placeholder="{% if telegram_chat_configured %}已配置（留空保持不变）{% else %}输入 Telegram Chat ID{% endif %}">
-<div class="check-row"><label><input type="checkbox" name="telegram_enabled" {% if telegram_enabled %}checked{% endif %}> 启用 Telegram 通知</label></div>
-<div class="check-row"><label><input type="checkbox" name="telegram_down" {% if telegram_down %}checked{% endif %}> 发送故障通知</label></div>
-<div class="check-row"><label><input type="checkbox" name="telegram_recovery" {% if telegram_recovery %}checked{% endif %}> 发送恢复通知</label></div>
-<div class="check-row"><label><input type="checkbox" name="clear_token"> 清除面板保存的 Token（清除后回退到环境变量）</label></div>
-<div class="check-row"><label><input type="checkbox" name="clear_chat"> 清除面板保存的 Chat ID（清除后回退到环境变量）</label></div>
-<button class="btn primary">保存 Telegram 设置</button></form>
-<form method="post" action="{{ url_for('telegram_test') }}" class="inline-form"><button class="btn ghost">发送测试消息</button></form>
-<p class="tiny muted">Token 使用 SECRET_KEY 派生密钥加密存储，页面不会回显明文。请妥善保管 SECRET_KEY，变更后需先迁移加密配置。</p></div>
-<div class="panel settings-panel"><h2>JSON 本地备份与恢复</h2><p class="muted">流式导出、分批导入，固定文件名，不在服务器累积多份导出文件。</p><a class="btn primary" href="{{ url_for('backup_json') }}">下载 pymonitor-backup.json</a>
-<hr><form method="post" action="{{ url_for('restore_json') }}" enctype="multipart/form-data" class="form-stack narrow" onsubmit="return confirm('恢复将完整替换当前业务数据。系统会先创建数据库安全快照，确定继续吗？')"><label>选择本地 JSON 备份文件</label><input type="file" name="backup_file" accept=".json,application/json" required><button class="btn danger">验证并恢复数据</button></form><p class="tiny muted">恢复前自动创建单份安全快照；支持最大 64 MB 的 JSON 文件。</p></div>
-<div class="panel settings-panel"><h2>修改管理员密码</h2><p class="muted">建议使用至少 10 位的强密码。</p><form method="post" class="form-stack narrow"><input type="hidden" name="action" value="password"><label>新密码</label><input type="password" name="new_password" minlength="10" required placeholder="输入新的管理员密码"><button class="btn primary">更新密码</button></form></div>
-<div class="panel settings-panel"><h2>全球区域检测节点</h2><p class="muted">需要在六个真实地区部署轻量 Agent。节点未部署前显示“等待节点”，不会伪造检测结果。</p><div class="info-list"><div><span>中央认证密钥</span><strong>{{ '已配置' if region_agent_ready else '尚未配置' }}</strong></div><div><span>节点程序</span><strong><a href="{{ url_for('download_agent') }}">下载 region_agent.py</a></strong></div><div><span>部署地区</span><strong>新加坡、日本、美国、德国、法国、澳大利亚</strong></div></div><p class="tiny muted">在 AlwaysData 设置 REGION_AGENT_TOKEN 为一段随机长密钥；六个节点设置相同 PYMONITOR_AGENT_TOKEN，并分别设置 PYMONITOR_REGION=sg/jp/us/de/fr/au 和 PYMONITOR_URL=https://你的监控域名。每个地区必须部署在当地真实服务器。</p></div>
-<div class="panel settings-panel"><h2>系统运行信息</h2><div class="info-list"><div><span>版本</span><strong>4.1</strong></div><div><span>默认项目时区</span><strong>Asia/Shanghai</strong></div><div><span>数据库</span><strong>SQLite</strong></div><div><span>区域节点</span><strong>外部轻量 Agent</strong></div></div></div>
+<div class="page-heading"><div><div class="eyebrow">GROUP MANAGEMENT / 06</div><h1>监控分组<span class="accent">.</span></h1><p class="muted">整理监控项目，分组顺序也会同步显示在仪表盘和公开状态页</p></div><a class="btn ghost" href="{{ url_for('dashboard') }}">← 返回总览</a></div>
+<div class="panel group-create-panel"><form method="post" class="group-create-form"><div class="field"><label>新分组名称</label><input name="name" maxlength="40" required placeholder="例如：核心网站 / API 服务 / 服务器"></div><button class="btn primary">＋ 创建分组</button></form></div>
+<div class="group-manage-list">
+{% for g in groups %}
+<div class="panel group-manage-row"><div class="group-manage-main"><strong>{{ g.name }}</strong><span class="muted">{{ g.monitor_count }} 个监控项目</span></div><div class="group-manage-actions"><form method="post" action="{{ url_for('group_move',group_id=g.id,direction='up') }}"><button class="btn mini ghost" aria-label="上移">↑</button></form><form method="post" action="{{ url_for('group_move',group_id=g.id,direction='down') }}"><button class="btn mini ghost" aria-label="下移">↓</button></form><form method="post" action="{{ url_for('group_edit',group_id=g.id) }}" class="inline-edit"><input name="name" value="{{ g.name }}" maxlength="40" required aria-label="分组名称"><button class="btn mini ghost">保存名称</button></form><form method="post" action="{{ url_for('group_delete',group_id=g.id) }}" onsubmit="return confirm('删除此分组？其中的监控项目不会被删除，会转为未分组。')"><button class="btn mini danger">删除</button></form></div></div>
+{% else %}<div class="empty-state"><h3>尚未创建分组</h3><p>创建分组后，可在添加或编辑监控项目时选择所属分组。</p></div>{% endfor %}
+</div>
+<div class="panel group-note"><strong>未分组项目</strong><p class="muted">未分配分组的监控不会被删除，会自动显示在仪表盘的「未分组」区域。删除分组时，所属监控也会自动转为未分组。</p></div>
 {% endblock %}
