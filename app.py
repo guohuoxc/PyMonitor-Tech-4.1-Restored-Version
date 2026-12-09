@@ -24,13 +24,11 @@ import base64
 import hashlib as _hashlib
 import ijson
 
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-DATA_DIR = os.environ.get(
-    "DATA_DIR",
-    "/tmp/pymonitor-data"
-)
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+
+os.makedirs(DATA_DIR, exist_ok=True)
 
 DB_PATH = os.environ.get(
     "DB_PATH",
@@ -41,7 +39,6 @@ os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 
 print("[PyMonitor] DATA_DIR:", DATA_DIR, flush=True)
 print("[PyMonitor] DB_PATH:", DB_PATH, flush=True)
-
 
 print("[PyMonitor] DATA_DIR:", DATA_DIR, flush=True)
 print("[PyMonitor] DB_PATH:", DB_PATH, flush=True)
