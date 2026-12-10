@@ -356,8 +356,14 @@ def record_check(monitor, result):
             )
             event_to_send = ("down", now, message)
         elif status == "up" and open_incident:
-            con.execute("UPDATE incidents SET ended_at=?, status='resolved' WHERE id=?", (now, open_incident["id"]))
-            event_to_send = ("up", now, "鏈嶅姟宸叉仮澶�")
+            notify_telegram(
+    f"PyMonitor Tech 4.1 {label}\n"
+    f"项目：{monitor['name']}\n"
+    f"地址：{monitor['url']}\n"
+    f"时间：{local_time} ({zone})\n"
+    f"详情：{detail}",
+    "down" if state == "down" else "up"
+)
     if event_to_send:
         state, ts, detail = event_to_send
         zone = monitor["timezone"] or DEFAULT_TIMEZONE
