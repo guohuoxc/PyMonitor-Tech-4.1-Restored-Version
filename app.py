@@ -46,6 +46,15 @@ log = logging.getLogger("pymonitor")
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
+
+
+@app.after_request
+def ensure_html_utf8(response):
+    """Prevent proxies/browsers from guessing a legacy charset for HTML pages."""
+    if response.mimetype == "text/html":
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
+    return response
+
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", MAX_CONTENT_LENGTH=64 * 1024 * 1024)
 
 
@@ -354,14 +363,7 @@ def record_check(monitor, result):
         zone = monitor["timezone"] or DEFAULT_TIMEZONE
         local_time = format_time(ts, zone)
         label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
-        notify_telegram(
-    f"PyMonitor Tech 4.1 {label}\n"
-    f"项目：{monitor['name']}\n"
-    f"地址：{monitor['url']}\n"
-    f"时间：{local_time} ({zone})\n"
-    f"详情：{detail}",
-    "down" if state == "down" else "up"
-)
+        notify_telegram(f"PyMonitor Tech 4.1锝渰label}\n椤圭洰锛歿monitor['name']}\n鍦板潃锛歿monitor['url']}\n鏃堕棿锛歿local_time} ({zone})\n璇︽儏锛歿detail}", "down" if state == "down" else "up")
 
 
 def checker_loop():
@@ -439,10 +441,7 @@ def login():
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             return redirect(request.args.get("next") or url_for("dashboard"))
-        flash(
-    f"MySQL 连接成功（PyMySQL，服务器版本 {version}）",
-    "success"
-)
+        flash("璐﹀彿鎴栧瘑鐮佷笉姝ｇ‘", "error")
     return render_template("login.html")
 
 
