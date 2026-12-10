@@ -540,7 +540,10 @@ def monitor_form(monitor_id=None):
                     con.execute("""INSERT INTO monitors(name,url,monitor_type,interval_seconds,timeout_seconds,timezone,enabled,created_at,group_id)
                                    VALUES(?,?,?,?,?,?,?,?,?)""",
                                 (name,target,kind,interval,timeout,tz,enabled,utc_now(),group_id))
-            flash("鐩戞帶椤圭洰宸蹭繚瀛�", "success")
+            flash(
+    f"MySQL 连接成功（PyMySQL，服务器版本 {version}）",
+    "success"
+)
             return redirect(url_for("dashboard"))
     with db() as con:
         groups = con.execute("SELECT * FROM groups ORDER BY sort_order,id").fetchall()
