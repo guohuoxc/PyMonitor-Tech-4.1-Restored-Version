@@ -13,18 +13,18 @@ from typing import Any
 
 log = logging.getLogger("pymonitor.mysql_backup")
 
+# Historical probe results are intentionally excluded to keep cloud backups small.
+# Current monitor configuration and incident records are retained.
 TABLES = (
-    "users", "groups", "monitors", "checks", "incidents",
-    "app_settings", "region_checks", "region_agents",
+    "users", "groups", "monitors", "incidents", "app_settings", "region_agents",
 )
+LEGACY_HISTORY_TABLES = {"checks", "region_checks"}
 REQUIRED_COLUMNS = {
     "users": {"id", "username", "password_hash", "created_at"},
     "groups": {"id", "name", "sort_order", "created_at"},
     "monitors": {"id", "name", "url", "monitor_type", "interval_seconds", "timeout_seconds", "timezone", "enabled", "created_at", "group_id"},
-    "checks": {"id", "monitor_id", "checked_at", "status", "response_time", "status_code", "message"},
     "incidents": {"id", "monitor_id", "started_at", "ended_at", "status", "reason"},
     "app_settings": {"key", "value"},
-    "region_checks": {"id", "region", "monitor_id", "checked_at", "status", "response_time", "status_code", "message"},
     "region_agents": {"region", "last_seen", "agent_version"},
 }
 
@@ -165,7 +165,9 @@ def ensure_backup_tables(conn):
         created_at BIGINT NOT NULL,
         source_version VARCHAR(32) NOT NULL,
         row_counts LONGTEXT NOT NULL,
-        note VARCHAR(255) NULL
+        note VARCHAR(255) NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'completed',
+        progress_json LONGTEXT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
     _execute(cur, """CREATE TABLE IF NOT EXISTS pymonitor_backup_rows (
         backup_id VARCHAR(36) NOT NULL,
@@ -175,27 +177,67 @@ def ensure_backup_tables(conn):
         PRIMARY KEY (backup_id, table_name, row_no),
         INDEX idx_pymonitor_backup_rows_id (backup_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+    # Upgrade backup metadata tables created by earlier PyMonitor builds.
+    _execute(cur, "SHOW COLUMNS FROM pymonitor_backup_sets")
+    columns = {row[0] if not isinstance(row, dict) else row.get("Field") for row in cur.fetchall()}
+    if "status" not in columns:
+        _execute(cur, "ALTER TABLE pymonitor_backup_sets ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'completed'")
+    if "progress_json" not in columns:
+        _execute(cur, "ALTER TABLE pymonitor_backup_sets ADD COLUMN progress_json LONGTEXT NULL")
 
 
-def create_backup(config, sqlite_conn, retention=14):
-    # Keep one SQLite read snapshot across all exported tables.
+def _scalar(cur, sql, params=()):
+    _execute(cur, sql, params)
+    row = cur.fetchone()
+    if isinstance(row, dict):
+        return next(iter(row.values()))
+    return row[0] if row else 0
+
+
+def create_backup(config, sqlite_conn, retention=14, batch_size=100):
+    """Create or resume a backup, committing each bounded batch to MySQL."""
     if not sqlite_conn.in_transaction:
         sqlite_conn.execute("BEGIN")
     conn, driver = connect(config)
-    backup_id = str(uuid.uuid4())
     now = int(time.time())
-    counts = {}
+    batch_size = max(20, min(int(batch_size), 500))
     try:
         ensure_backup_tables(conn)
         cur = conn.cursor()
-        _execute(cur, "INSERT INTO pymonitor_backup_sets(backup_id,created_at,source_version,row_counts,note) VALUES(%s,%s,%s,%s,%s)",
-                 (backup_id, now, "4.1", "{}", "PyMonitor SQLite snapshot"))
+        _execute(cur, "SELECT backup_id,created_at,row_counts,progress_json FROM pymonitor_backup_sets WHERE status='running' ORDER BY created_at DESC LIMIT 1")
+        pending = cur.fetchone()
+        if pending:
+            if isinstance(pending, dict):
+                backup_id = pending["backup_id"]
+                created_at = int(pending["created_at"])
+                counts = json.loads(pending.get("row_counts") or "{}")
+                progress = json.loads(pending.get("progress_json") or "{}")
+            else:
+                backup_id, created_at, raw_counts, raw_progress = pending
+                counts = json.loads(raw_counts or "{}")
+                progress = json.loads(raw_progress or "{}")
+        else:
+            backup_id = str(uuid.uuid4())
+            created_at = now
+            counts, progress = {}, {}
+            _execute(cur, "INSERT INTO pymonitor_backup_sets(backup_id,created_at,source_version,row_counts,note,status,progress_json) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                     (backup_id, now, "4.1", "{}", "分批备份（不含历史检测记录）", "running", "{}"))
+            conn.commit()
+
         for table in TABLES:
+            # Existing row count is the durable checkpoint for this table.
+            completed = int(progress.get(table, 0))
             src = sqlite_conn.execute(f"SELECT * FROM {table}")
             columns = [d[0] for d in src.description]
-            row_no = 0
+            skipped = 0
+            while skipped < completed:
+                old_batch = src.fetchmany(min(batch_size, completed - skipped))
+                if not old_batch:
+                    raise RuntimeError(f"本地数据表 {table} 在断点续传时发生变化，请重新发起备份")
+                skipped += len(old_batch)
+            row_no = completed
             while True:
-                rows = src.fetchmany(200)
+                rows = src.fetchmany(batch_size)
                 if not rows:
                     break
                 batch = []
@@ -204,15 +246,25 @@ def create_backup(config, sqlite_conn, retention=14):
                     batch.append((backup_id, table, row_no, json.dumps(payload, ensure_ascii=False, separators=(",", ":"))))
                     row_no += 1
                 cur.executemany("INSERT INTO pymonitor_backup_rows(backup_id,table_name,row_no,payload) VALUES(%s,%s,%s,%s)", batch)
+                progress[table] = row_no
+                counts[table] = row_no
+                _execute(cur, "UPDATE pymonitor_backup_sets SET row_counts=%s,progress_json=%s WHERE backup_id=%s",
+                         (json.dumps(counts, ensure_ascii=False), json.dumps(progress, ensure_ascii=False), backup_id))
+                conn.commit()  # durable checkpoint after every batch
+            progress[table] = row_no
             counts[table] = row_no
-        _execute(cur, "UPDATE pymonitor_backup_sets SET row_counts=%s WHERE backup_id=%s",
-                 (json.dumps(counts, ensure_ascii=False), backup_id))
+            _execute(cur, "UPDATE pymonitor_backup_sets SET row_counts=%s,progress_json=%s WHERE backup_id=%s",
+                     (json.dumps(counts, ensure_ascii=False), json.dumps(progress, ensure_ascii=False), backup_id))
+            conn.commit()
+
+        _execute(cur, "UPDATE pymonitor_backup_sets SET status='completed',note=%s,row_counts=%s,progress_json=%s WHERE backup_id=%s",
+                 ("已完成；不含 checks / region_checks 历史检测记录", json.dumps(counts, ensure_ascii=False), json.dumps(progress, ensure_ascii=False), backup_id))
         conn.commit()
         try:
             retention = max(1, min(int(retention), 365))
-            _execute(cur, "SELECT backup_id FROM pymonitor_backup_sets ORDER BY created_at DESC")
+            _execute(cur, "SELECT backup_id FROM pymonitor_backup_sets WHERE status='completed' ORDER BY created_at DESC")
             ids = cur.fetchall()
-            ids = [r[0] if not isinstance(r, dict) else next(iter(r.values())) for r in ids]
+            ids = [r[0] if not isinstance(r, dict) else r["backup_id"] for r in ids]
             for old_id in ids[retention:]:
                 _execute(cur, "DELETE FROM pymonitor_backup_rows WHERE backup_id=%s", (old_id,))
                 _execute(cur, "DELETE FROM pymonitor_backup_sets WHERE backup_id=%s", (old_id,))
@@ -220,13 +272,13 @@ def create_backup(config, sqlite_conn, retention=14):
         except Exception:
             conn.rollback()
             log.exception("MySQL backup retention cleanup failed")
-        return {"backup_id": backup_id, "created_at": now, "counts": counts, "driver": driver}
+        return {"backup_id": backup_id, "created_at": created_at, "counts": counts, "driver": driver, "resumed": bool(pending)}
     except Exception:
         conn.rollback()
+        log.exception("MySQL backup paused; next run will resume from the last committed batch")
         raise
     finally:
         conn.close()
-
 
 def list_backups(config, limit=20):
     conn, _ = connect(config)
@@ -267,6 +319,9 @@ def restore_backup(config, sqlite_conn, backup_id, safety_path):
         grouped = {name: [] for name in TABLES}
         for item in records:
             table = item["table_name"]
+            if table in LEGACY_HISTORY_TABLES:
+                # Older backups may contain these large tables; deliberately skip them.
+                continue
             if table not in grouped:
                 raise ValueError("备份中存在未知数据表")
             data = json.loads(item["payload"])
@@ -284,9 +339,10 @@ def restore_backup(config, sqlite_conn, backup_id, safety_path):
         sqlite_conn.execute("PRAGMA foreign_keys=OFF")
         try:
             sqlite_conn.execute("BEGIN IMMEDIATE")
+            # Clear history tables too, so restoring a history-free backup cannot leave stale local history.
             for table in ("region_checks", "checks", "incidents", "monitors", "groups", "users", "app_settings", "region_agents"):
                 sqlite_conn.execute(f"DELETE FROM {table}")
-            for table in ("users", "groups", "monitors", "checks", "incidents", "app_settings", "region_checks", "region_agents"):
+            for table in ("users", "groups", "monitors", "incidents", "app_settings", "region_agents"):
                 for item in grouped[table]:
                     cols = list(item.keys())
                     placeholders = ",".join("?" for _ in cols)
