@@ -432,7 +432,10 @@ def login():
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             return redirect(request.args.get("next") or url_for("dashboard"))
-        flash("璐﹀彿鎴栧瘑鐮佷笉姝ｇ‘", "error")
+        flash(
+    f"MySQL 连接成功（PyMySQL，服务器版本 {version}）",
+    "success"
+)
     return render_template("login.html")
 
 
