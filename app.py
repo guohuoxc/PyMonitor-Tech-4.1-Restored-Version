@@ -46,15 +46,6 @@ log = logging.getLogger("pymonitor")
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
-
-
-@app.after_request
-def ensure_html_utf8(response):
-    """Prevent proxies/browsers from guessing a legacy charset for HTML pages."""
-    if response.mimetype == "text/html":
-        response.headers["Content-Type"] = "text/html; charset=utf-8"
-    return response
-
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", MAX_CONTENT_LENGTH=64 * 1024 * 1024)
 
 
@@ -356,7 +347,14 @@ def record_check(monitor, result):
             )
             event_to_send = ("down", now, message)
         elif status == "up" and open_incident:
-            notify_telegram(
+            con.execute("UPDATE incidents SET ended_at=?, status='resolved' WHERE id=?", (now, open_incident["id"]))
+            event_to_send = ("up", now, "鏈嶅姟宸叉仮澶�")
+    if event_to_send:
+        state, ts, detail = event_to_send
+        zone = monitor["timezone"] or DEFAULT_TIMEZONE
+        local_time = format_time(ts, zone)
+        label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
+        notify_telegram(
     f"PyMonitor Tech 4.1 {label}\n"
     f"项目：{monitor['name']}\n"
     f"地址：{monitor['url']}\n"
@@ -364,12 +362,6 @@ def record_check(monitor, result):
     f"详情：{detail}",
     "down" if state == "down" else "up"
 )
-    if event_to_send:
-        state, ts, detail = event_to_send
-        zone = monitor["timezone"] or DEFAULT_TIMEZONE
-        local_time = format_time(ts, zone)
-        label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
-        notify_telegram(f"PyMonitor Tech 4.1锝渰label}\n椤圭洰锛歿monitor['name']}\n鍦板潃锛歿monitor['url']}\n鏃堕棿锛歿local_time} ({zone})\n璇︽儏锛歿detail}", "down" if state == "down" else "up")
 
 
 def checker_loop():
