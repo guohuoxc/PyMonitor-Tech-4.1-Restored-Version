@@ -354,14 +354,7 @@ def record_check(monitor, result):
         zone = monitor["timezone"] or DEFAULT_TIMEZONE
         local_time = format_time(ts, zone)
         label = "鏁呴殰鍙戠敓" if state == "down" else "鏈嶅姟鎭㈠"
-        notify_telegram(
-    f"PyMonitor Tech 4.1 {label}\n"
-    f"项目：{monitor['name']}\n"
-    f"地址：{monitor['url']}\n"
-    f"时间：{local_time} ({zone})\n"
-    f"详情：{detail}",
-    "down" if state == "down" else "up"
-)
+        notify_telegram(f"PyMonitor Tech 4.1锝渰label}\n椤圭洰锛歿monitor['name']}\n鍦板潃锛歿monitor['url']}\n鏃堕棿锛歿local_time} ({zone})\n璇︽儏锛歿detail}", "down" if state == "down" else "up")
 
 
 def checker_loop():
@@ -540,10 +533,7 @@ def monitor_form(monitor_id=None):
                     con.execute("""INSERT INTO monitors(name,url,monitor_type,interval_seconds,timeout_seconds,timezone,enabled,created_at,group_id)
                                    VALUES(?,?,?,?,?,?,?,?,?)""",
                                 (name,target,kind,interval,timeout,tz,enabled,utc_now(),group_id))
-            flash(
-    f"MySQL 连接成功（PyMySQL，服务器版本 {version}）",
-    "success"
-)
+            flash("鐩戞帶椤圭洰宸蹭繚瀛�", "success")
             return redirect(url_for("dashboard"))
     with db() as con:
         groups = con.execute("SELECT * FROM groups ORDER BY sort_order,id").fetchall()
@@ -776,7 +766,7 @@ def settings():
             try:
                 with db() as con:
                     result = mysql_backup.create_backup(config, con, config.get("retention", 14))
-                flash("MySQL 澶囦唤鎴愬姛锛�%s锛涘叡澶囦唤 %s 鏉¤褰曘€�" % (result["backup_id"][:8], sum(result["counts"].values())), "success")
+                flash("MySQL 澶囦唤鎴愬姛锛�%s锛涘叡澶囦唤 %s 鏉¤褰曪紙涓嶅惈鍘嗗彶妫€娴嬭褰曪級銆�" % (result["backup_id"][:8], sum(result["counts"].values())), "success")
             except Exception as exc:
                 log.exception("Manual MySQL backup failed")
                 flash("MySQL 澶囦唤澶辫触锛�" + str(exc)[:220], "error")
